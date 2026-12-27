@@ -335,7 +335,7 @@ namespace ChromeCast.Desktop.AudioStreamer
                     if (chkLogDeviceCommunication.Checked)
                     {
                         message += "\r\n\r\n";
-                        txtLog.AppendText(message);
+                        txtLog.AppendTextAndKeepPosition(message);
                         log.Append(message);
 
                         if (txtLog.Text.Length > 2000000)
