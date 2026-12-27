@@ -158,8 +158,13 @@ namespace ChromeCast.Desktop.AudioStreamer.Application
 
             if (discoveredDevice.IsGroup)
                 return deviceList.FirstOrDefault(d => d.GetDiscoveredDevice()?.Id == discoveredDevice.Id);
-            else
-                return deviceList.FirstOrDefault(d => d.GetDiscoveredDevice()?.Eureka?.GetMacAddress() == discoveredDevice.Eureka?.GetMacAddress());
+
+            // Not every device returns a MAC address, use the IP address for those devices.
+            var macAddress = discoveredDevice.Eureka?.GetMacAddress();
+            if (string.IsNullOrEmpty(macAddress))
+                return deviceList.FirstOrDefault(d => !d.IsGroup() && d.GetDiscoveredDevice()?.IPAddress == discoveredDevice.IPAddress);
+
+            return deviceList.FirstOrDefault(d => d.GetDiscoveredDevice()?.Eureka?.GetMacAddress() == macAddress);
         }
 
         /// <summary>
