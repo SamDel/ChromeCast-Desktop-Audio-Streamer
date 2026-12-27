@@ -49,8 +49,9 @@ namespace ChromeCast.Desktop.AudioStreamer
         void ShowWavMeterValue(byte[] data);
         void SetExtraBufferInSeconds(int extraBufferInSeconds);
         int? GetExtraBufferInSeconds();
-        void SetRecordingDeviceID(string recordingDeviceID);
+        void SetRecordingDeviceID(string recordingDeviceID, bool selectedByUser);
         string GetRecordingDeviceID();
+        bool GetRecordingDeviceSelectedByUser();
         void SetAutoMute(bool autoMute);
         bool GetAutoMute();
         IntPtr GetHandle();

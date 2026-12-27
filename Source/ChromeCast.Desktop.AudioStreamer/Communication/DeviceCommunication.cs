@@ -27,6 +27,7 @@ namespace ChromeCast.Desktop.AudioStreamer.Communication
         private VolumeSetItem lastVolumeSetItem;
         private VolumeSetItem nextVolumeSetItem;
         private bool Connected = false;
+        private bool ConnectedToApplication = false;
         private bool IsDisposed = false;
         private UserMode userMode = UserMode.Stopped;
         private bool pendingStatusMessage = false;
@@ -228,13 +229,15 @@ namespace ChromeCast.Desktop.AudioStreamer.Communication
             if (chromeCastMessages == null || device == null || IsDisposed)
                 return;
 
+            // Connect messages have to be sent again after the connection is lost.
+            if (!isDeviceConnected())
+                Disconnect();
+
             var deviceState = device.GetDeviceState();
             if (!pendingStatusMessage)
             {
                 pendingStatusMessage = true;
-                if (deviceState == DeviceState.Playing ||
-                    deviceState == DeviceState.Buffering ||
-                    deviceState == DeviceState.Paused)
+                if (Connected && IsMediaState(deviceState))
                 {
                     SendMessage(chromeCastMessages.GetMediaStatusMessage(GetNextRequestId(), chromeCastSource, chromeCastDestination));
                 }
@@ -247,9 +250,7 @@ namespace ChromeCast.Desktop.AudioStreamer.Communication
             {
                 logger.Log($"[{DateTime.Now.ToLongTimeString()}] [{device.GetHost()}:{device.GetPort()}] Last received message: {lastReceivedMessage}");
                 device.SetDeviceState(DeviceState.Undefined);
-                device.CloseConnection();
-                if (NoContactFor(15 * 60))
-                    pendingStatusMessage = false;
+                ResetConnection();
             }
 
             // Keep trying to play when in playing mode.
@@ -288,7 +289,28 @@ namespace ChromeCast.Desktop.AudioStreamer.Communication
 
         private bool NoContactFor(int nrSeconds)
         {
-            return HadContact() && (DateTime.Now - lastReceivedMessage).Seconds > nrSeconds;
+            return HadContact() && (DateTime.Now - lastReceivedMessage).TotalSeconds > nrSeconds;
+        }
+
+        /// <summary>
+        /// The device doesn't respond. Close the connection, a new connection is made for the next message.
+        /// </summary>
+        private void ResetConnection()
+        {
+            device.CloseConnection();
+            Disconnect();
+            pendingStatusMessage = false;
+            lastReceivedMessage = DateTime.MinValue;
+        }
+
+        /// <summary>
+        /// Is there media loaded on the device?
+        /// </summary>
+        private static bool IsMediaState(DeviceState deviceState)
+        {
+            return deviceState == DeviceState.Playing ||
+                deviceState == DeviceState.Buffering ||
+                deviceState == DeviceState.Paused;
         }
 
         private bool HadContact()
@@ -372,7 +394,7 @@ namespace ChromeCast.Desktop.AudioStreamer.Communication
 
             if (NoContactFor(60))
             {
-                device.CloseConnection();
+                ResetConnection();
                 return;
             }
 
@@ -455,7 +477,7 @@ namespace ChromeCast.Desktop.AudioStreamer.Communication
                 Stop();
             }
             device.SetDeviceState(DeviceState.Closed, null);
-            Connected = false;
+            Disconnect();
             var cancellationTokeSource = new CancellationTokenSource();
             applicationLogic.StartTask(() => {
                 for (int i = 0; i < 20; i++)
@@ -530,15 +552,25 @@ namespace ChromeCast.Desktop.AudioStreamer.Communication
 
             Connected = true;
 
-            if (mediaStatusMessage?.status?.First()?.volume?.controlType != null && 
-                mediaStatusMessage?.status?.First()?.volume?.stepInterval > 0)
-                device.OnVolumeUpdate(mediaStatusMessage.status.First().volume);
-
-            chromeCastMediaSessionId = mediaStatusMessage.status.Any() ? mediaStatusMessage.status.First().mediaSessionId : 1;
-
-            if (device.IsConnected() && mediaStatusMessage.status.Any())
+            // The status is empty when there's no media loaded.
+            var mediaStatus = mediaStatusMessage.status?.FirstOrDefault();
+            if (mediaStatus == null)
             {
-                switch (mediaStatusMessage.status.First().playerState)
+                chromeCastMediaSessionId = 1;
+                var deviceState = device.GetDeviceState();
+                if (IsMediaState(deviceState) || deviceState == DeviceState.Undefined)
+                    device.SetDeviceState(DeviceState.Idle, null);
+                return;
+            }
+
+            if (mediaStatus.volume?.controlType != null && mediaStatus.volume.stepInterval > 0)
+                device.OnVolumeUpdate(mediaStatus.volume);
+
+            chromeCastMediaSessionId = mediaStatus.mediaSessionId;
+
+            if (device.IsConnected())
+            {
+                switch (mediaStatus.playerState)
                 {
                     case "IDLE":
                         device.SetDeviceState(DeviceState.Idle, null);
@@ -568,7 +600,7 @@ namespace ChromeCast.Desktop.AudioStreamer.Communication
             if (mediaStatusMessage == null || IsDisposed)
                 return string.Empty;
 
-            if (mediaStatusMessage.status != null && mediaStatusMessage.status.First() != null)
+            if (mediaStatusMessage.status?.FirstOrDefault() != null)
             {
                 var minutes = ((int)(mediaStatusMessage.status.First().currentTime) % 3600) / 60;
                 var hours = ((int)mediaStatusMessage.status.First().currentTime) / 3600;
@@ -596,15 +628,17 @@ namespace ChromeCast.Desktop.AudioStreamer.Communication
             if (state == DeviceState.ConnectError || state == DeviceState.NotConnected || state == DeviceState.Closed)
             {
                 device.SetDeviceState(DeviceState.Connected, null);
-                Connected = true;
             }
+            Connected = true;
             device.SetDeviceState(device.GetDeviceState(), $" {statusText}");
+            var isApplicationStillRunning = false;
 
             if (receiverStatusMessage != null && receiverStatusMessage.status != null && receiverStatusMessage.status.applications != null)
             {
-                var deviceApplication = receiverStatusMessage.status.applications.Where(a => a.appId.Equals("CC1AD845"));
+                var deviceApplication = receiverStatusMessage.status.applications.Where(a => a.appId == "CC1AD845");
                 if (deviceApplication.Any())
                 {
+                    isApplicationStillRunning = chromeCastApplicationSessionNr == deviceApplication.First().sessionId;
                     chromeCastDestination = deviceApplication.First().transportId;
                     chromeCastApplicationSessionNr = deviceApplication.First().sessionId;
 
@@ -612,8 +646,24 @@ namespace ChromeCast.Desktop.AudioStreamer.Communication
                     {
                         device.SetDeviceState(DeviceState.LaunchedApplication, null);
                         Connect(chromeCastSource, chromeCastDestination);
+                        ConnectedToApplication = true;
                         LoadMedia();
                     }
+                }
+            }
+
+            // The connection was lost while playing. Playing goes on during that time, only get the status.
+            if (!ConnectedToApplication && (IsMediaState(state) || state == DeviceState.Undefined))
+            {
+                if (isApplicationStillRunning && userMode == UserMode.Playing)
+                {
+                    Connect(chromeCastSource, chromeCastDestination);
+                    ConnectedToApplication = true;
+                    SendMessage(chromeCastMessages.GetMediaStatusMessage(GetNextRequestId(), chromeCastSource, chromeCastDestination));
+                }
+                else
+                {
+                    device.SetDeviceState(DeviceState.Connected, null);
                 }
             }
 
@@ -720,6 +770,7 @@ namespace ChromeCast.Desktop.AudioStreamer.Communication
         public void Disconnect()
         {
             Connected = false;
+            ConnectedToApplication = false;
         }
 
         /// <summary>

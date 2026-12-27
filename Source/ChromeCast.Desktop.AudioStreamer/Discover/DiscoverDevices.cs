@@ -5,6 +5,7 @@ using System.Linq;
 using System.Timers;
 using System.Collections.Generic;
 using System.Net;
+using System.Net.Sockets;
 using System.Text.Json;
 
 namespace ChromeCast.Desktop.AudioStreamer.Discover
@@ -91,9 +92,15 @@ namespace ChromeCast.Desktop.AudioStreamer.Discover
                 || discoveredDevices == null)
                 return;
 
+            // The devices connect to an IPv4 address, use the same kind of address to recognize them.
+            var address = e.Announcement.Addresses.FirstOrDefault(x => x.AddressFamily == AddressFamily.InterNetwork)
+                ?? e.Announcement.Addresses.FirstOrDefault();
+            if (address == null)
+                return;
+
             var discoveredDevice = new DiscoveredDevice
             {
-                IPAddress = e.Announcement.Addresses[0].ToString(),
+                IPAddress = address.ToString(),
                 Protocol = e.Announcement.Type,
                 Port = e.Announcement.Port,
                 Name = e.Announcement.Txt.Where(x => x.ToString().StartsWith("fn=")).FirstOrDefault()?.Replace("fn=", ""),
@@ -108,7 +115,10 @@ namespace ChromeCast.Desktop.AudioStreamer.Discover
                 && (discoveredDevice.Protocol.IndexOf(serviceType) >= 0 
                     || discoveredDevice.Protocol.IndexOf(serviceTypeEmbedded) >= 0))
             {
-                discoveredDevices.Add(discoveredDevice);
+                lock (discoveredDevices)
+                {
+                    discoveredDevices.Add(discoveredDevice);
+                }
             }
         }
 
@@ -125,8 +135,8 @@ namespace ChromeCast.Desktop.AudioStreamer.Discover
                 if (discoveredDevices.Count > 0)
                 {
                     var discoveredDevice = discoveredDevices[0];
-                    onDiscovered(discoveredDevice);
                     discoveredDevices.RemoveAt(0);
+                    onDiscovered(discoveredDevice);
                 }
             }
         }

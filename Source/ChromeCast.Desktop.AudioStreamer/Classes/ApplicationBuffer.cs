@@ -15,6 +15,7 @@ namespace ChromeCast.Desktop.AudioStreamer.Classes
         private SupportedStreamFormat streamFormatSelected;
         private bool startBufferSend;
         private const double BufferSizeInBytesDefault = 350000;
+        private const int Mp3BufferInSeconds = 2; // About the same as the wav buffer.
         private double BufferSizeInBytes = BufferSizeInBytesDefault;
         private int ExtraBufferInSeconds = 0;
 
@@ -81,10 +82,10 @@ namespace ChromeCast.Desktop.AudioStreamer.Classes
                     BufferSizeInBytes = ExtraBufferInSeconds * 40000 + BufferSizeInBytesDefault;
                     break;
                 case SupportedStreamFormat.Mp3_320:
-                    BufferSizeInBytes = ExtraBufferInSeconds * 40000 + BufferSizeInBytesDefault;
+                    BufferSizeInBytes = (ExtraBufferInSeconds + Mp3BufferInSeconds) * 40000;
                     break;
                 case SupportedStreamFormat.Mp3_128:
-                    BufferSizeInBytes = ExtraBufferInSeconds * 16000 + BufferSizeInBytesDefault;
+                    BufferSizeInBytes = (ExtraBufferInSeconds + Mp3BufferInSeconds) * 16000;
                     break;
                 default:
                     break;
