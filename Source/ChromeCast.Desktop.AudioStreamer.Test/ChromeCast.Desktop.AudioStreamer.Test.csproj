@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <IsPackable>false</IsPackable>
+    <!-- Lets the tests run on machines that only have a newer .NET runtime. -->
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\ChromeCast.Desktop.AudioStreamer\ChromeCast.Desktop.AudioStreamer.csproj" />
+    <Reference Include="Google.ProtocolBuffers">
+      <HintPath>..\ChromeCast.Desktop.AudioStreamer\ProtocolBuffer\Google.ProtocolBuffers.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+</Project>
