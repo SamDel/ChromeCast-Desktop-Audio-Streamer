@@ -38,6 +38,7 @@ namespace ChromeCast.Desktop.AudioStreamer
         private bool previousRecordingDeviceExists;
         private bool eventHandlerAdded;
         private bool isRecordingDeviceSelected;
+        private string recordingDeviceIDSelectedByUser;
         private RecordingDevice previousDefaultDevice;
         private readonly WavGenerator wavGenerator;
 
@@ -415,7 +416,7 @@ namespace ChromeCast.Desktop.AudioStreamer
 
         public void AddRecordingDevices(List<RecordingDevice> devices, RecordingDevice defaultdevice)
         {
-            if (devices == null || cmbRecordingDevice == null)
+            if (devices == null || defaultdevice == null || cmbRecordingDevice == null)
                 return;
 
             if (InvokeRequired)
@@ -459,18 +460,18 @@ namespace ChromeCast.Desktop.AudioStreamer
                 }
             }
 
-            // Select the new default device when the default device has changed.
+            // Select the new default device when the default device has changed, or when the selected device is gone.
             if (previousDefaultDevice != null)
             {
                 var selectedDevice = (RecordingDevice)cmbRecordingDevice.SelectedItem;
-                var nrSameDataflowItems = 0;
-                for (int i = 0; i < cmbRecordingDevice.Items.Count; i++)
-                {
-                    var device = (RecordingDevice)cmbRecordingDevice.Items[i];
-                    if (device.Flow == selectedDevice?.Flow) nrSameDataflowItems++;
-                }
-                if (defaultdevice.ID != previousDefaultDevice.ID 
-                    && (selectedDevice?.Flow == defaultdevice.Flow || nrSameDataflowItems <= 1))
+                if (selectedDevice == null)
+                    recordingDeviceIDSelectedByUser = null;
+
+                // A device that's selected by the user stays selected, also when it was the default device.
+                if (selectedDevice == null
+                    || (defaultdevice.ID != previousDefaultDevice.ID
+                        && selectedDevice.ID == previousDefaultDevice.ID
+                        && selectedDevice.ID != recordingDeviceIDSelectedByUser))
                 {
                     for (int i = 0; i < cmbRecordingDevice.Items.Count; i++)
                     {
@@ -523,7 +524,7 @@ namespace ChromeCast.Desktop.AudioStreamer
 
             // Show recording device in the UI
             var selected = (RecordingDevice)cmbRecordingDevice.SelectedItem;
-            if (selected?.ID != defaultdevice.ID)
+            if (selected != null && selected.ID != defaultdevice.ID)
             {
                 Text = $"{Properties.Strings.MainForm_Text} - {selected.Name}";
                 applicationLogic.SetRecordingDevice(selected);
@@ -537,6 +538,7 @@ namespace ChromeCast.Desktop.AudioStreamer
             if (!eventHandlerAdded)
             {
                 cmbRecordingDevice.SelectedIndexChanged += CmbRecordingDevice_SelectedIndexChanged;
+                cmbRecordingDevice.SelectionChangeCommitted += CmbRecordingDevice_SelectionChangeCommitted;
                 eventHandlerAdded = true;
             }
         }
@@ -581,6 +583,14 @@ namespace ChromeCast.Desktop.AudioStreamer
             }
 
             return false;
+        }
+
+        /// <summary>
+        /// The user has selected a recording device (not called when the selection is changed by the application).
+        /// </summary>
+        private void CmbRecordingDevice_SelectionChangeCommitted(object sender, EventArgs e)
+        {
+            recordingDeviceIDSelectedByUser = GetRecordingDeviceID();
         }
 
         private void CmbRecordingDevice_SelectedIndexChanged(object sender, EventArgs e)
@@ -1245,9 +1255,15 @@ namespace ChromeCast.Desktop.AudioStreamer
             devices.SetExtraBufferInSeconds(bufferInSeconds);
         }
 
-        public void SetRecordingDeviceID(string recordingDeviceIDIn)
+        public bool GetRecordingDeviceSelectedByUser()
+        {
+            return recordingDeviceIDSelectedByUser != null && recordingDeviceIDSelectedByUser == GetRecordingDeviceID();
+        }
+
+        public void SetRecordingDeviceID(string recordingDeviceIDIn, bool selectedByUser)
         {
             previousRecordingDeviceID = recordingDeviceIDIn;
+            recordingDeviceIDSelectedByUser = selectedByUser ? recordingDeviceIDIn : null;
             isRecordingDeviceSelected = false;
         }
 

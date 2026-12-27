@@ -271,6 +271,19 @@ namespace ChromeCast.Desktop.AudioStreamer.Classes
         }
 
         [UserScopedSetting()]
+        public bool? RecordingDeviceSelectedByUser
+        {
+            get
+            {
+                return (bool?)this[nameof(RecordingDeviceSelectedByUser)];
+            }
+            set
+            {
+                this[nameof(RecordingDeviceSelectedByUser)] = value;
+            }
+        }
+
+        [UserScopedSetting()]
         public bool? AutoMute
         {
             get

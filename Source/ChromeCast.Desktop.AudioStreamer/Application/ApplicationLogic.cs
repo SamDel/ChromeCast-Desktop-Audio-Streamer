@@ -292,7 +292,7 @@ namespace ChromeCast.Desktop.AudioStreamer.Application
                         Math.Min(Math.Max(settings.Top.Value, 0), Screen.PrimaryScreen.Bounds.Height)
                     );
                 mainForm.SetExtraBufferInSeconds(settings.ExtraBufferInSeconds ?? 4);
-                mainForm.SetRecordingDeviceID(settings.RecordingDeviceID ?? null);
+                mainForm.SetRecordingDeviceID(settings.RecordingDeviceID, settings.RecordingDeviceSelectedByUser ?? false);
                 mainForm.SetAutoMute(settings.AutoMute ?? false);
                 mainForm.SetMinimizeToTray(settings.MinimizeToTray ?? false);
                 mainForm.SetConvertMultiChannelToStereo(settings.ConvertMultiChannelToStereo ?? false);
@@ -387,6 +387,7 @@ namespace ChromeCast.Desktop.AudioStreamer.Application
             settings.Top = mainForm.GetTop();
             settings.ExtraBufferInSeconds = mainForm.GetExtraBufferInSeconds();
             settings.RecordingDeviceID = mainForm.GetRecordingDeviceID();
+            settings.RecordingDeviceSelectedByUser = mainForm.GetRecordingDeviceSelectedByUser();
             settings.AutoMute = mainForm.GetAutoMute();
             settings.MinimizeToTray = mainForm.GetMinimizeToTray();
             settings.ConvertMultiChannelToStereo = mainForm.GetConvertMultiChannelToStereo();
@@ -436,6 +437,7 @@ namespace ChromeCast.Desktop.AudioStreamer.Application
             settings.Top = Screen.PrimaryScreen.Bounds.Height / 2 - settings.Size.Value.Height / 2;
             settings.ExtraBufferInSeconds = 4;
             settings.RecordingDeviceID = null;
+            settings.RecordingDeviceSelectedByUser = false;
             settings.AutoMute = false;
             settings.MinimizeToTray = false;
             settings.ConvertMultiChannelToStereo = false;
@@ -454,7 +456,7 @@ namespace ChromeCast.Desktop.AudioStreamer.Application
             mainForm.SetFilterDevices(settings.FilterDevices.Value);
             mainForm.SetSize(settings.Size.Value);
             mainForm.SetExtraBufferInSeconds(settings.ExtraBufferInSeconds.Value);
-            mainForm.SetRecordingDeviceID(settings.RecordingDeviceID);
+            mainForm.SetRecordingDeviceID(settings.RecordingDeviceID, false);
             mainForm.SetAutoMute(settings.AutoMute.Value);
             mainForm.SetMinimizeToTray(settings.MinimizeToTray.Value);
             mainForm.SetConvertMultiChannelToStereo(settings.ConvertMultiChannelToStereo.Value);
