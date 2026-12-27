@@ -6,7 +6,6 @@ using NAudio.Wave;
 using System.Timers;
 using ChromeCast.Desktop.AudioStreamer.Application.Interfaces;
 using System.Threading;
-using System.Diagnostics;
 using NAudio.CoreAudioApi;
 
 namespace ChromeCast.Desktop.AudioStreamer.Streaming
@@ -101,8 +100,7 @@ namespace ChromeCast.Desktop.AudioStreamer.Streaming
             {
                 lock (bufferSwapSync)
                 {
-                    var currentBuffer = bufferCaptured;
-                    currentBuffer.Add(e.Buffer, e.BytesRecorded);
+                    bufferCaptured?.Add(e.Buffer, e.BytesRecorded);
                 }
             }
         }
@@ -113,13 +111,30 @@ namespace ChromeCast.Desktop.AudioStreamer.Streaming
         public void StopRecording()
         {
             isRecording = false;
+            CloseSoundIn();
+        }
 
-            if (soundIn == null)
+        /// <summary>
+        /// Stop capturing and release the device.
+        /// </summary>
+        private void CloseSoundIn()
+        {
+            var oldSoundIn = soundIn;
+            soundIn = null;
+            if (oldSoundIn == null)
                 return;
 
-            soundIn?.StopRecording();
-            soundIn?.Dispose();
-            soundIn = null;
+            oldSoundIn.DataAvailable -= OnDataAvailable;
+            oldSoundIn.RecordingStopped -= OnRecordingStopped;
+            try
+            {
+                oldSoundIn.StopRecording();
+                oldSoundIn.Dispose();
+            }
+            catch (Exception ex)
+            {
+                logger.Log(ex, "Error closing the recording device:");
+            }
         }
 
         /// <summary>
@@ -135,18 +150,44 @@ namespace ChromeCast.Desktop.AudioStreamer.Streaming
             var devices = ConvertDevices(enumDevices);
             if (devices.Count > 0)
             {
-                var defaultDeviceEndpoint = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
-                var defaultDevice = ConvertDevice(defaultDeviceEndpoint);
-                mainForm.AddRecordingDevices(devices, defaultDevice);
+                mainForm.AddRecordingDevices(devices, GetDefaultDevice(enumerator, devices));
             }
         }
 
-        private static List<RecordingDevice> ConvertDevices(MMDeviceCollection devices)
+        /// <summary>
+        /// Get the default device, or the first device if there's no default output device.
+        /// </summary>
+        private RecordingDevice GetDefaultDevice(MMDeviceEnumerator enumerator, List<RecordingDevice> devices)
+        {
+            try
+            {
+                if (enumerator.HasDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia))
+                {
+                    var id = enumerator.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia).ID;
+                    return devices.FirstOrDefault(d => d.ID == id) ?? devices[0];
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.Log(ex, "Error getting the default device:");
+            }
+            return devices[0];
+        }
+
+        private List<RecordingDevice> ConvertDevices(MMDeviceCollection devices)
         {
             List<RecordingDevice> result = new();
             foreach (var device in devices)
             {
-                result.Add(ConvertDevice(device));
+                // Skip a device that can't be used, the other devices are still usable.
+                try
+                {
+                    result.Add(ConvertDevice(device));
+                }
+                catch (Exception ex)
+                {
+                    logger.Log(ex, "Error reading a recording device:");
+                }
             }
             return result;
         }
@@ -229,12 +270,15 @@ namespace ChromeCast.Desktop.AudioStreamer.Streaming
                 logger.Log($"Stream format set to {waveFormat.Encoding} {waveFormat.SampleRate} {waveFormat.BitsPerSample} bit");
                 soundIn.DataAvailable += OnDataAvailable;
                 soundIn.RecordingStopped += OnRecordingStopped;
-                soundIn.StartRecording();
-                isRecording = true;
 
                 var bytesPerSecond = soundIn.WaveFormat.SampleRate * soundIn.WaveFormat.Channels * (soundIn.WaveFormat.BitsPerSample / 8);
-                bufferCaptured = new BufferBlock() { Data = new byte[bytesPerSecond / 2] };
-                bufferSend = new BufferBlock() { Data = new byte[bytesPerSecond / 2] };
+                lock (bufferSwapSync)
+                {
+                    bufferCaptured = new BufferBlock() { Data = new byte[bytesPerSecond / 2] };
+                    bufferSend = new BufferBlock() { Data = new byte[bytesPerSecond / 2] };
+                }
+                isRecording = true;
+                soundIn.StartRecording();
 
                 eventThread = new Thread(EventThread)
                 {
@@ -248,6 +292,7 @@ namespace ChromeCast.Desktop.AudioStreamer.Streaming
             catch (Exception ex)
             {
                 logger.Log(ex, "Error initializing the recording device:");
+                StopRecording();
             }
 
             return false;
@@ -260,42 +305,51 @@ namespace ChromeCast.Desktop.AudioStreamer.Streaming
         private static void EventThread(object param)
         {
             var thisRef = (WeakReference<LoopbackRecorder>)param;
-            try
+            var lastErrorLogged = DateTime.MinValue;
+            while (true)
             {
-                while (true)
+                if (!thisRef.TryGetTarget(out LoopbackRecorder recorder) || recorder == null)
                 {
-                    if (!thisRef.TryGetTarget(out LoopbackRecorder recorder) || recorder == null)
-                    {
-                        // Instance is dead
-                        return;
-                    }
-
-                    if (!recorder.isRecording)
-                    {
-                        return;
-                    }
-
-                    recorder.SwapBuffer();
-                    if (recorder.bufferSend.Used > 0)
-                    {
-                        var bytes = new List<byte>();
-                        bytes.AddRange(recorder.bufferSend.Data.Take(recorder.bufferSend.Used).ToArray());
-                        recorder.dataAvailableCallback(bytes.ToArray(), recorder.waveFormat);
-                        recorder.bufferSend.Used = 0;
-                        recorder.mainForm.ShowWavMeterValue(bytes.ToArray());
-                    }
-
-                    Thread.Sleep(1);
+                    // Instance is dead
+                    return;
                 }
+
+                // Stop when the recording has stopped, or when a new recording (with a new thread) is started.
+                if (!recorder.isRecording || recorder.eventThread != Thread.CurrentThread)
+                {
+                    return;
+                }
+
+                try
+                {
+                    recorder.SendCapturedData();
+                }
+                catch (Exception ex)
+                {
+                    // An error while handling the data shouldn't end the recording.
+                    if ((DateTime.Now - lastErrorLogged).TotalSeconds > 10)
+                    {
+                        lastErrorLogged = DateTime.Now;
+                        recorder.logger.Log(ex, "Error streaming the recorded data:");
+                    }
+                }
+
+                Thread.Sleep(1);
             }
-            catch (Exception ex)
-            {
-                Debug.WriteLine(ex.ToString());
+        }
 
-                if (Debugger.IsAttached)
-                {
-                    Debugger.Break();
-                }
+        /// <summary>
+        /// Distribute the data that's captured since the last call.
+        /// </summary>
+        private void SendCapturedData()
+        {
+            SwapBuffer();
+            if (bufferSend.Used > 0)
+            {
+                var bytes = bufferSend.Data.Take(bufferSend.Used).ToArray();
+                bufferSend.Used = 0;
+                dataAvailableCallback(bytes, waveFormat);
+                mainForm.ShowWavMeterValue(bytes);
             }
         }
 
@@ -304,18 +358,11 @@ namespace ChromeCast.Desktop.AudioStreamer.Streaming
         /// </summary>
         private void OnRecordingStopped(object sender, StoppedEventArgs e)
         {
-            if (isRecording)
+            // This event can arrive after a new recording is started.
+            if (isRecording && sender == soundIn)
             {
-                logger.Log("Recording Stopped");
-                isRecording = false;
-                if (soundIn != null)
-                {
-                    soundIn.DataAvailable -= OnDataAvailable;
-                    soundIn.RecordingStopped -= OnRecordingStopped;
-                }
-                soundIn?.StopRecording();
-                soundIn?.Dispose();
-                soundIn = null;
+                logger.Log($"Recording Stopped {e.Exception?.Message}");
+                StopRecording();
             }
         }
 
@@ -370,9 +417,7 @@ namespace ChromeCast.Desktop.AudioStreamer.Streaming
 
         public void Dispose()
         {
-            soundIn?.StopRecording();
-            soundIn?.Dispose();
-            soundIn = null;
+            StopRecording();
             dataAvailableTimer?.Close();
             dataAvailableTimer?.Dispose();
             getDevicesTimer?.Close();
